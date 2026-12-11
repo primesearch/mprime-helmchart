@@ -1,0 +1,94 @@
+name: Follow the mprime image
+
+# Fully automatic. An hour after the image repository's daily update, this looks for a newer released image
+# tag (e.g. 31.07b02-1). If there is one, it sets appVersion to it, bumps the chart's patch version, runs CI
+# (including a kind install of the new image), merges to the default branch, tags vX.Y.Z and publishes the
+# chart to ghcr.io. Nothing is published unless CI passes. The chart version is independent of the mprime
+# version; the newest chart is what `helm install` picks without --version.
+#
+# Requires that this workflow may push to the default branch and push tags (if the branch is protected,
+# allow GitHub Actions to bypass it).
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: update-chart
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      version: ${{ steps.update.outputs.version }}
+      branch: ${{ steps.push.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for a newer image release
+        id: update
+        run: scripts/update-chart.sh | tee -a "$GITHUB_OUTPUT"
+
+      - name: The image must actually be published
+        if: steps.update.outputs.changed == 'true'
+        env:
+          IMAGE: ghcr.io/primesearch/mprime-kubernetes-image:${{ steps.update.outputs.app }}
+        run: docker buildx imagetools inspect "$IMAGE" > /dev/null
+
+      - name: Push the change to a branch for testing
+        id: push
+        if: steps.update.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+          APP: ${{ steps.update.outputs.app }}
+        run: |
+          if git ls-remote --exit-code --tags origin "v${VERSION}" >/dev/null 2>&1; then
+            echo "chart v${VERSION} already exists; nothing to do"; echo "branch=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          branch="image-update/$APP"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Run mprime image $APP (chart $VERSION)"
+          git push --force origin "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: update
+    if: needs.update.outputs.branch != ''
+    uses: ./.github/workflows/ci.yaml
+    with:
+      ref: ${{ needs.update.outputs.branch }}
+
+  publish:
+    needs: [update, ci]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge the tested change and tag the release
+        env:
+          BRANCH: ${{ needs.update.outputs.branch }}
+          VERSION: ${{ needs.update.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --ff-only "origin/$BRANCH"   # fails (publishing nothing) if the default branch moved meanwhile
+          git tag "v${VERSION}"
+          git push origin HEAD "v${VERSION}"
+          git push origin --delete "$BRANCH"
+
+  release:
+    needs: [update, publish]
+    uses: ./.github/workflows/release.yaml
+    with:
+      release_tag: v${{ needs.update.outputs.version }}

@@ -1,0 +1,20 @@
+# P-1 stage 2 on a pool of high-memory nodes (e.g. cheap Spot instances).
+# Stage 2 sizes its work to the memory it gets, so pick the memory before work starts and don't lower it.
+#   helm install p1 ./mprime -f examples/high-memory-nodes.yaml    # (set userID below first)
+nodeSelector:
+  workload: high-memory        # label your high-memory pool
+
+resources:
+  requests:
+    memory: 56Gi               # request = limit: the memory is reserved, mprime is not OOM-killed first
+  limits:
+    memory: 56Gi               # mprime uses limit - 500MB
+    # cpu: "15"                # see the Rackspace Spot notes in values.yaml
+
+persistence:
+  size: 2Gi                    # P-1 writes only save files; no proof residues
+
+userID: yourname               # required: your PrimeNet user name
+
+mprime: |-
+  WorkPreference=4

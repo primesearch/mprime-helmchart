@@ -1,0 +1,14 @@
+mprime is running as StatefulSet {{ include "mprime.fullname" . }} ({{ .Values.replicaCount }} replica(s)).
+
+  kubectl get pods -l {{ include "mprime.selectorLabels" . | replace ": " "=" | replace "\n" "," }}
+  kubectl logs {{ include "mprime.fullname" . }}-0 -f
+
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is disabled. Work in progress is lost whenever a pod is recreated.
+{{- end }}
+{{- if and .Values.persistence.hostPath (gt (int .Values.replicaCount) 1) (not .Values.nodeSelector) }}
+
+WARNING: hostPath storage with several replicas and no nodeSelector. A pod that is rescheduled to
+another node will start from scratch there.
+{{- end }}

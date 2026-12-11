@@ -1,0 +1,20 @@
+# Alongside other workloads on 8GB nodes: use what's spare, yield CPU to everything else.
+#   helm install home ./mprime -f examples/small-local-nodes.yaml
+nodeSelector:
+  memory-class: small          # label your 8GB nodes
+
+resources:
+  requests:
+    memory: 3Gi
+  limits:
+    memory: 4Gi                # mprime uses 3.5GB. Keep this below what is free on the node.
+    cpu: "6"                   # an upper bound; fewer than the node's physical cores leaves some for others
+
+persistence:
+  size: 6Gi                    # power 8 proofs up to ~180M, power 7 x2 up to ~360M; 2Gi if you only run P-1
+  # storageClassName: local-path   # a local class keeps each run on one machine
+
+userID: yourname               # required: your PrimeNet user name
+
+mprime: |-
+  # WorkPreference left unset: PrimeNet chooses

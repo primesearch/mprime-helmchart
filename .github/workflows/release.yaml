@@ -1,0 +1,46 @@
+name: Release chart
+
+# Push a tag like v0.2.0 (it must match version in Chart.yaml) to publish the chart as an OCI
+# artifact: helm install mprime oci://ghcr.io/<owner>/charts/mprime --version 0.2.0
+on:
+  push:
+    tags: ['v*']
+  # Called by update-chart.yaml, whose tag pushes cannot trigger the event above.
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Tag to publish, e.g. v0.2.1 (must already exist)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: azure/setup-helm@v4
+      - name: Check the tag matches Chart.yaml
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          chart_version=$(helm show chart mprime | sed -n 's/^version: //p')
+          if [ "v$chart_version" != "$TAG" ]; then
+            echo "tag $TAG does not match chart version $chart_version" >&2; exit 1
+          fi
+      - name: Package and push
+        env:
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          helm package mprime
+          echo "$TOKEN" | helm registry login ghcr.io -u "$ACTOR" --password-stdin
+          helm push mprime-*.tgz "oci://ghcr.io/${OWNER,,}/charts"

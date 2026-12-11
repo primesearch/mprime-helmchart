@@ -1,0 +1,4 @@
+# Used by `ct install`: don't contact Primenet.
+userID: ci
+mprime: |-
+  UsePrimenet=0

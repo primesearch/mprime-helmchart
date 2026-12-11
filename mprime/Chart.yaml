@@ -1,0 +1,11 @@
+apiVersion: v2
+name: mprime
+description: A Helm chart for mprime
+kubeVersion: ">=1.27.0-0"
+version: 0.2.0
+# appVersion is the exact image tag (mprime version, build and image revision): <version>b<build>-<revision>
+appVersion: "31.07b02-1"
+maintainers:
+  - name: Mark Rose
+    email: markrose@markrose.ca
+icon: https://upload.wikimedia.org/wikipedia/commons/a/a2/Prime95_icon_%28green%29.svg

@@ -1,0 +1,183 @@
+# Default values for mprime.
+
+# One pod per machine by default (see onePodPerNode): each pod uses all the CPUs it can see.
+# Keep this at or below the number of machines available. With local storage, a surplus pod can
+# take the machine of a pod that is restarting, and that pod then cannot come back to its data.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/primesearch/mprime-kubernetes-image
+  pullPolicy: IfNotPresent
+  # Empty: the tag matching this chart version (appVersion, e.g. 31.07b02-1: mprime 31.07 build 2, image
+  # revision 1). Set it to run another published image, e.g. one with your own experimental mprime build.
+  # There is deliberately no moving tag such as main or latest.
+  tag: ""
+
+imagePullSecrets: []
+# Pod names are <release>-<name>-<ordinal>. Set nameOverride to change <name>, e.g. to a rack or provider name.
+nameOverride: "rackspace"
+fullnameOverride: ""
+
+# What mprime reports as this computer's name: "pod" (stable, e.g. rackspace-0), "node" (the machine
+# it is running on, so you can see which machine a result came from), or "pod-node". mprime keeps
+# at most 20 characters (the last 20 are used). Any other value is used literally, and may contain
+# the placeholders {pod} and {node} (in a values file; --set would need them escaped).
+computerID: "pod"
+
+# How often (seconds) the pod re-checks the CPUs/CPU quota/memory limit it has been given. If they
+# changed, e.g. after an in-place pod resize, mprime is stopped (it saves its work) and restarted
+# with a configuration that fits. 0 disables.
+recheckSeconds: 60
+
+# mprime stops within a second or two of SIGTERM, but give it time to write its save files
+# even when the disk is slow or networked.
+terminationGracePeriodSeconds: 120
+
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  fsGroup: 1000
+  # Required by the "restricted" Pod Security Standard.
+  seccompProfile:
+    type: RuntimeDefault
+  fsGroupChangePolicy: "OnRootMismatch"
+
+securityContext:
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
+
+# mprime should yield to everything else on the node. A PriorityClass below the default of 0 means
+# any ordinary pod is scheduled ahead of it and may preempt it, and preemptionPolicy Never means
+# mprime never preempts anyone. It is cluster-wide, so with several releases create it once
+# (create: false on the others, same name).
+#
+# Note that preemption only happens when a pod does not fit by *requests*. With the small CPU
+# request below, mprime never blocks anyone from scheduling; it just gets a tiny CPU weight, so it
+# only uses CPU that nobody else wants. To have mprime evicted (and rescheduled elsewhere, if its
+# storage allows) when a more important pod needs the node, request whole CPUs instead
+# (requests == limits, an integer count) -- and the node's static CPU manager policy will then give
+# it exclusive cores.
+priorityClass:
+  create: true
+  name: mprime-lowest
+  value: -1000
+  preemptionPolicy: Never
+
+# Never put two mprime pods on the same node: each one uses all CPUs it can see.
+# Ignored for any podAntiAffinity you set yourself under "affinity".
+onePodPerNode: true
+
+resources:
+  # No CPU limit by default, so mprime uses every core it is allowed to. Autoconfiguration looks at
+  # cpuset and the CPU limit, uses only physical cores (no hyperthreads), and starts one worker per
+  # NUMA node so a test never spans nodes.
+  #
+  # Set limits.cpu to use fewer cores. A limit at or above the number of physical cores changes nothing:
+  # on an 8 core / 16 thread node, limits.cpu: 15 still runs mprime on the 8 cores (one thread each),
+  # and the limit is just a ceiling. A limit below it caps the cores used (limits.cpu: 4 -> 4 cores).
+  #
+  # Rackspace Spot (https://github.com/rackerlabs/spot-roadmap/issues/16): using every vCPU can crash
+  # the node, so leave some for the system. Check what the guest reports: run `lscpu` on a node.
+  #  * "Thread(s) per core: 2": mprime already uses one thread per core, so limits.cpu of
+  #    (vCPUs - 1), e.g. 15 on a 16 vCPU node, is enough.
+  #  * "Thread(s) per core: 1" (SMT hidden from the guest): every vCPU looks like a core, so set
+  #    limits.cpu to about half the vCPUs, or the pod will run on both threads of each real core.
+  #
+  # The mprime Memory setting is automatically capped at the memory limit minus 500MB (never below
+  # half the limit); if you don't set Memory, that cap is used.
+  #
+  # WARNING: P-1 / P+1 stage 2 sizes its work to the memory it is given. Lowering the memory
+  # (the limit here or Memory in the mprime config) on a running node will most likely make stage 2
+  # start over. Pick the memory before work is running, and raise it rather than lower it.
+  requests:
+    cpu: 50m
+    memory: 1Gi
+  limits:
+    memory: 1Gi
+
+# Your PrimeNet user name (mprime's V5UserID). Required: the chart refuses to install without it.
+#   helm install mprime ./mprime --set userID=yourname
+userID: ""
+
+# Extra lines for mprime's prime.txt. The chart adds StressTester=0, V5UserID (from userID above) and the
+# DaysOfWork lines; don't put V5UserID here (the chart rejects it).
+#
+# WorkPreference is deliberately not set: leave it out and PrimeNet chooses the work. To choose, add one of (numbers from mprime's primenet.h):
+#     WorkPreference=2     trial factoring
+#     WorkPreference=4     P-1 of large Mersennes (stage 2 wants lots of memory, little disk)
+#     WorkPreference=150   first-time PRP tests (needs disk for the proof, see persistence.size)
+#     WorkPreference=151   PRP double checks
+#     WorkPreference=155   PRP double check where a proof is produced
+# Leave out NumWorkers, CoresPerWorker/CoresPerTest, Memory and WorkerDiskSpace to have them chosen from
+# the resources the pod has; if you set them, they are clamped to what is available. Don't use [Worker #n]
+# sections unless you want to take over worker placement completely.
+#
+# Proof uploads: mprime uploads PRP proofs in the background at UploadRateLimit (Mbps, default 1.0, so
+# about 0.125 MB/s: a 113MB proof takes ~15 minutes, 373MB ~50 minutes). Add UploadRateLimit=n to change
+# it, or UploadStartTime=hh:mm and UploadEndTime=hh:mm to limit when it uploads. Proofs wait on the
+# work volume until uploaded.
+mprime: ""
+
+persistence:
+  # false: the work directory is an emptyDir, so an interrupted run starts over when the pod moves.
+  enabled: true
+  # What needs room (see the README, "Sizing the work volume", for the numbers):
+  #  * save files (checkpoints) are tiny: about exponent/8 bytes, kept twice, so up to ~125MB for an
+  #    exponent of 250M. 1-2Gi is plenty if that is all you run (P-1, factoring, ECM).
+  #  * PRP proof residues are what fills a volume, per worker: for a 250M exponent, proof power 8 needs
+  #    8GB, and power 7 (run twice, which mprime treats as power 8) needs 4GB.
+  # The image lowers mprime's WorkerDiskSpace (default 12GB per worker) to fit the volume, so a small
+  # volume means a lower proof power, never a full disk.
+  # 10Gi gives proof power 8 for exponents up to ~250M with one worker; 5Gi gives power 7 x2 up to ~290M.
+  size: "10Gi"
+  # Any storage class works, local or networked:
+  #  * networked (ceph, EBS, ...): the pod can restart on any node and carry on from its save files.
+  #  * local (local-path, TopoLVM, local PVs): the volume pins the pod to its node, so a restarted pod
+  #    comes back to the same machine and you can follow a run to completion there. If that node is gone
+  #    the pod stays Pending until you delete its PVC.
+  # "" uses the cluster default class, "-" disables dynamic provisioning (use pre-created PVs).
+  #
+  # Distribution notes:
+  #  * EKS: needs the EBS CSI driver add-on. EBS volumes belong to an availability zone, not a node, so
+  #    "stays on one machine" needs a local-storage class instead.
+  #  * Talos: there is no default class. Carve out a UserVolumeConfig (mounted at /var/mnt/<name>) and serve
+  #    it with local-path-provisioner configured for that path (this works under the default Pod Security
+  #    level), or use hostPath below (needs the namespace labelled
+  #    pod-security.kubernetes.io/enforce=privileged, and a path under /var).
+  #  * kops: depends on the storage you installed; the default gp2/gp3 class is EBS, as on EKS.
+  #  * Rackspace Spot: 5-20Gi is supported by its default class.
+  storageClassName: ""
+  accessModes:
+    - ReadWriteOnce
+  # Use a claim you created (only with replicaCount: 1).
+  existingClaim: ""
+  # Use a directory on the node instead of a volume: <path>/<pod name>. Combine with nodeSelector
+  # (a StatefulSet pod can be scheduled to another node, and would start from scratch there).
+  hostPath: ""
+  # Run a small root init container that makes the hostPath directory writable by mprime's user.
+  hostPathFixPermissions: true
+  # What happens to the PVCs when the release is deleted or scaled down: Retain or Delete.
+  retention:
+    whenDeleted: Retain
+    whenScaled: Retain
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}

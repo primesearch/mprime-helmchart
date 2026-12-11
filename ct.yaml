@@ -1,0 +1,5 @@
+chart-dirs:
+  - .
+target-branch: main
+validate-maintainers: false
+check-version-increment: true

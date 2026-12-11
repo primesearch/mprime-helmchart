@@ -1,0 +1,152 @@
+{{- $fullname := include "mprime.fullname" . -}}
+{{- $p := .Values.persistence -}}
+{{- if and $p.existingClaim (gt (int .Values.replicaCount) 1) }}
+{{- fail "persistence.existingClaim can only be used with replicaCount: 1" }}
+{{- end }}
+{{- $affinity := deepCopy .Values.affinity }}
+{{- if and .Values.onePodPerNode (not (hasKey $affinity "podAntiAffinity")) }}
+{{- $_ := set $affinity "podAntiAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list (dict "topologyKey" "kubernetes.io/hostname" "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/part-of" "mprime"))))) }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "mprime.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $fullname }}
+  replicas: {{ .Values.replicaCount }}
+  podManagementPolicy: Parallel
+  {{- if and $p.enabled (not $p.existingClaim) (not $p.hostPath) }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: {{ $p.retention.whenDeleted }}
+    whenScaled: {{ $p.retention.whenScaled }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "mprime.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "mprime.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/part-of: mprime
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "mprime.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- if .Values.priorityClass.name }}
+      priorityClassName: {{ .Values.priorityClass.name }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and $p.enabled $p.hostPath $p.hostPathFixPermissions }}
+      initContainers:
+        - name: fix-permissions
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["chown", "-R", "{{ .Values.securityContext.runAsUser }}:{{ .Values.securityContext.runAsGroup }}", "/mnt/mprime"]
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          volumeMounts:
+            - name: workdir
+              mountPath: /mnt/mprime
+              subPathExpr: $(POD_NAME)
+      {{- end }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: MPRIME_COMPUTER_ID
+              value: {{ get (dict "pod" "{pod}" "node" "{node}" "pod-node" "{pod}-{node}") .Values.computerID | default .Values.computerID | quote }}
+            - name: MPRIME_RECHECK_SECONDS
+              value: {{ .Values.recheckSeconds | quote }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: workdir
+              mountPath: /mnt/mprime
+              {{- if and $p.enabled $p.hostPath }}
+              subPathExpr: $(POD_NAME)
+              {{- end }}
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $fullname }}
+        {{- if not $p.enabled }}
+        - name: workdir
+          emptyDir: {}
+        {{- else if $p.hostPath }}
+        - name: workdir
+          hostPath:
+            path: {{ $p.hostPath }}
+            type: DirectoryOrCreate
+        {{- else if $p.existingClaim }}
+        - name: workdir
+          persistentVolumeClaim:
+            claimName: {{ $p.existingClaim }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if and $p.enabled (not $p.existingClaim) (not $p.hostPath) }}
+  volumeClaimTemplates:
+    - metadata:
+        name: workdir
+        labels:
+          {{- include "mprime.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $p.accessModes | nindent 10 }}
+        resources:
+          requests:
+            storage: {{ $p.size }}
+        {{- if $p.storageClassName }}
+        {{- if eq "-" $p.storageClassName }}
+        storageClassName: ""
+        {{- else }}
+        storageClassName: {{ $p.storageClassName | quote }}
+        {{- end }}
+        {{- end }}
+  {{- end }}
