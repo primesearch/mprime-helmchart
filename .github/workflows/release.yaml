@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_tag || github.ref }}
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       - name: Check the tag matches Chart.yaml
         env:
           TAG: ${{ inputs.release_tag || github.ref_name }}
