@@ -23,7 +23,7 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
       - uses: azure/setup-helm@v4
-      - uses: helm/chart-testing-action@v2.7.0
+      - uses: helm/chart-testing-action@v2.9.0
       - name: ct lint (includes chart version increment check)
         run: |
           ct lint --config ct.yaml
@@ -75,7 +75,7 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
       - uses: azure/setup-helm@v4
-      - uses: helm/chart-testing-action@v2.7.0
+      - uses: helm/chart-testing-action@v2.9.0
       - uses: helm/kind-action@v1
       - name: ct install (every ci/*-values.yaml)
         run: ct install --config ct.yaml
