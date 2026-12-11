@@ -30,7 +30,7 @@ jobs:
       version: ${{ steps.update.outputs.version }}
       branch: ${{ steps.push.outputs.branch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Look for a newer image release
         id: update
@@ -71,7 +71,7 @@ jobs:
     needs: [update, ci]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
